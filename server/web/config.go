@@ -280,6 +280,12 @@ type WebConfig struct {
 	// @Description When Beego read flash data from request, it uses this as the separator
 	// @Default BEEGOFLASH
 	FlashSeparator string
+	// FlashExpire
+	// @Description the flash message's expiration time in seconds.
+	// The value is written into the flash cookie and checked when the flash is read.
+	// Set it to 0 to disable the expiration time.
+	// @Default 3600
+	FlashExpire int
 	// StaticDir
 	// @Description Beego uses this as static resources' root directory.
 	// It means that Beego will try to search static resource from this start point
@@ -561,6 +567,7 @@ func newBConfig() *Config {
 			EnableDocs:             false,
 			FlashName:              "BEEGO_FLASH",
 			FlashSeparator:         "BEEGOFLASH",
+			FlashExpire:            3600,
 			DirectoryIndex:         false,
 			StaticDir:              map[string]string{"/static": "static"},
 			StaticExtensionsToGzip: []string{".css", ".js"},

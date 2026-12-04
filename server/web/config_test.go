@@ -30,6 +30,10 @@ func TestDefaults(t *testing.T) {
 	if BConfig.WebConfig.FlashSeparator != "BEEGOFLASH" {
 		t.Errorf("FlashName was not set to default.")
 	}
+
+	if BConfig.WebConfig.FlashExpire != 3600 {
+		t.Errorf("FlashExpire was not set to default.")
+	}
 }
 
 func TestLoadAppConfig(t *testing.T) {
