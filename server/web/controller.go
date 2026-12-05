@@ -24,7 +24,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
-	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -669,8 +668,17 @@ func (c *Controller) GetFiles(key string) ([]*multipart.FileHeader, error) {
 	return nil, http.ErrMissingFile
 }
 
-// SaveToFile saves uploaded file to new path.
-// it only operates the first one of mutil-upload form file field.
+// SaveToFile saves the uploaded file to a new path.
+//
+// A normal upload is copied to toFile atomically. A resumable upload can send
+// one chunk per request and use the following metadata (headers or form fields):
+//   - X-Upload-ID / upload_id: optional upload session identifier
+//   - X-Chunk-Index / chunk_index: chunk index, zero-based or one-based
+//   - X-Chunk-Total / chunk_total: number of chunks
+//
+// Content-Range is also accepted (for example "bytes 0-99/300"). Chunk files
+// are kept under a per-target, per-session staging directory and are removed
+// after the complete file has been atomically published to toFile.
 func (c *Controller) SaveToFile(fromFile, toFile string) error {
 	buf := copyBufferPool.Get().([]byte)
 	defer copyBufferPool.Put(buf)
@@ -681,26 +689,38 @@ type onlyWriter struct {
 	io.Writer
 }
 
-func (c *Controller) SaveToFileWithBuffer(fromFile string, toFile string, buf []byte) error {
-	src, _, err := c.Ctx.Request.FormFile(fromFile)
+func (c *Controller) SaveToFileWithBuffer(fromFile string, toFile string, buf []byte) (err error) {
+	src, fileHeader, err := c.Ctx.Request.FormFile(fromFile)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
 
-	dst, err := os.OpenFile(toFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, filePerm)
+	if c.Ctx.Request.MultipartForm != nil {
+		defer func() {
+			if removeErr := c.Ctx.Request.MultipartForm.RemoveAll(); err == nil {
+				err = removeErr
+			}
+		}()
+	}
+
+	chunk, chunked, parseErr := c.parseChunkUploadRequest(toFile, fileHeader)
+	err = parseErr
 	if err != nil {
 		return err
 	}
-	defer dst.Close()
-
-	_, err = io.CopyBuffer(onlyWriter{dst}, src, buf)
-	if err != nil {
-		return err
+	if c.Ctx.Request.MultipartForm != nil {
+		if files := c.Ctx.Request.MultipartForm.File[fromFile]; len(files) > 1 {
+			if handled, batchErr := c.saveChunkBatch(files, toFile, chunk, chunked, buf); handled {
+				return batchErr
+			}
+		}
+	}
+	if chunked {
+		return c.saveChunkToFile(src, toFile, chunk, buf)
 	}
 
-	err = c.Ctx.Request.MultipartForm.RemoveAll()
-	return err
+	return saveFileAtomically(src, toFile, buf)
 }
 
 // StartSession starts session and load old session data info this controller.
